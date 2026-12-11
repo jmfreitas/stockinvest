@@ -1,0 +1,484 @@
+<!DOCTYPE html>
+<html lang="pt-PT">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Radar de Liquidações · S&amp;P 500 e Nasdaq 100</title>
+<style>
+:root {
+  color-scheme: light;
+  --page: #f9f9f7; --surface: #fcfcfb; --ink: #0b0b0b; --ink2: #52514e; --muted: #898781;
+  --grid: #e1e0d9; --axis: #c3c2b7; --border: rgba(11,11,11,0.10);
+  --s1: #2a78d6; --s2: #eb6834; --s3: #1baf7a;
+  --good: #0ca30c; --warning: #fab219; --serious: #ec835a; --critical: #d03b3b;
+  --good-text: #006300; --wash: rgba(11,11,11,0.04);
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    color-scheme: dark;
+    --page: #0d0d0d; --surface: #1a1a19; --ink: #f0efec; --ink2: #c3c2b7; --muted: #898781;
+    --grid: #2c2c2a; --axis: #383835; --border: rgba(255,255,255,0.10);
+    --s1: #3987e5; --s2: #d95926; --s3: #199e70;
+    --good-text: #0ca30c; --wash: rgba(255,255,255,0.05);
+  }
+}
+* { box-sizing: border-box; }
+body { margin: 0; background: var(--page); color: var(--ink);
+  font: 15px/1.45 system-ui, -apple-system, "Segoe UI", sans-serif; }
+main { max-width: 980px; margin: 0 auto; padding: 20px 16px 48px; }
+h1 { font-size: 22px; margin: 0 0 2px; letter-spacing: -0.01em; }
+h2 { font-size: 16px; margin: 0 0 12px; }
+h3 { font-size: 14px; margin: 0 0 8px; color: var(--ink2); font-weight: 600; }
+.sub { color: var(--ink2); font-size: 13px; margin: 0 0 16px; }
+.card { background: var(--surface); border: 1px solid var(--border); border-radius: 12px; padding: 16px; margin-bottom: 14px; }
+.grid2 { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; }
+@media (max-width: 720px) { .grid2 { grid-template-columns: 1fr; } }
+.demo { background: #fff4d6; color: #5a4300; border: 1px solid #f1d78a; border-radius: 10px; padding: 10px 12px; font-size: 13px; margin-bottom: 14px; }
+@media (prefers-color-scheme: dark) { .demo { background: #3a2f10; color: #f6dc95; border-color: #6a5420; } }
+.err { color: var(--critical); }
+
+/* Risco */
+.risk { display: flex; gap: 16px; align-items: center; flex-wrap: wrap; }
+.gauge { position: relative; width: 132px; height: 72px; flex: none; }
+.gauge svg { width: 132px; height: 72px; display: block; }
+.gauge .val { position: absolute; left: 0; right: 0; bottom: 0; text-align: center; font-size: 26px; font-weight: 700; }
+.risk-label { font-size: 18px; font-weight: 700; display: flex; align-items: center; gap: 8px; }
+.dot { width: 12px; height: 12px; border-radius: 50%; display: inline-block; flex: none; }
+.factors { list-style: none; padding: 0; margin: 10px 0 0; font-size: 13px; }
+.factors li { display: flex; justify-content: space-between; gap: 12px; padding: 5px 0; border-top: 1px solid var(--grid); }
+.factors li.off { color: var(--muted); }
+.factors .pts { font-variant-numeric: tabular-nums; white-space: nowrap; }
+
+/* Tabs */
+.tabs { display: flex; gap: 6px; margin-bottom: 12px; flex-wrap: wrap; }
+.tab { border: 1px solid var(--border); background: transparent; color: var(--ink2); border-radius: 999px; padding: 5px 12px; font: inherit; font-size: 13px; cursor: pointer; }
+.tab[aria-pressed="true"] { background: var(--ink); color: var(--surface); border-color: var(--ink); }
+.row { display: flex; justify-content: space-between; align-items: baseline; flex-wrap: wrap; gap: 8px; }
+.hero { font-size: 30px; font-weight: 700; letter-spacing: -0.01em; }
+.chg { font-size: 14px; font-weight: 600; margin-left: 6px; }
+.up { color: var(--good-text); } .down { color: var(--critical); }
+
+/* Gráfico */
+.legend { display: flex; gap: 14px; font-size: 12px; color: var(--ink2); margin: 8px 0 4px; flex-wrap: wrap; }
+.legend span { display: inline-flex; align-items: center; gap: 6px; }
+.legend i { width: 14px; height: 2px; border-radius: 2px; display: inline-block; }
+.legend i.dash { background: repeating-linear-gradient(90deg, var(--muted) 0 4px, transparent 4px 7px); }
+.chart-wrap { position: relative; }
+#chart { width: 100%; height: 280px; display: block; touch-action: pan-y; }
+.tip { position: absolute; pointer-events: none; background: var(--surface); border: 1px solid var(--border); border-radius: 8px;
+  padding: 6px 9px; font-size: 12px; box-shadow: 0 4px 14px rgba(0,0,0,.12); white-space: nowrap; display: none; }
+.tip b { display: block; margin-bottom: 2px; }
+.tip .k { display: inline-block; width: 8px; height: 8px; border-radius: 2px; margin-right: 5px; }
+
+/* Escada de patamares */
+.ladder { width: 100%; border-collapse: collapse; font-size: 13px; }
+.ladder td { padding: 6px 4px; border-top: 1px solid var(--grid); }
+.ladder td.n { text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.ladder tr.price td { font-weight: 700; background: var(--wash); }
+.ladder .tag { font-size: 11px; color: var(--muted); display: block; }
+.bar { height: 6px; border-radius: 3px; background: var(--s1); opacity: .55; }
+
+/* VIX */
+.kpis { display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px; }
+.kpi .v { font-size: 22px; font-weight: 700; }
+.kpi .l { font-size: 12px; color: var(--ink2); }
+.pill { display: inline-flex; align-items: center; gap: 6px; font-size: 12px; font-weight: 600; padding: 3px 9px; border-radius: 999px; border: 1px solid var(--border); }
+
+/* Calendário */
+.cal { list-style: none; padding: 0; margin: 0; }
+.cal li { display: grid; grid-template-columns: 84px 1fr auto; gap: 10px; padding: 8px 0; border-top: 1px solid var(--grid); align-items: start; }
+.cal .d { font-variant-numeric: tabular-nums; font-size: 13px; color: var(--ink2); }
+.cal .d b { color: var(--ink); display: block; font-size: 14px; }
+.cal .t { font-size: 14px; font-weight: 600; }
+.cal .x { font-size: 12px; color: var(--ink2); font-weight: 400; }
+.imp { font-size: 11px; font-weight: 600; padding: 2px 7px; border-radius: 999px; white-space: nowrap; display: inline-flex; gap: 5px; align-items: center; border: 1px solid var(--border); }
+.week { font-size: 12px; color: var(--muted); padding: 10px 0 2px; text-transform: uppercase; letter-spacing: .04em; }
+.week.hot { color: var(--critical); font-weight: 600; }
+details { font-size: 14px; color: var(--ink2); }
+details p, details li { margin: 6px 0; }
+summary { cursor: pointer; color: var(--ink); font-weight: 600; }
+footer { font-size: 12px; color: var(--muted); margin-top: 18px; }
+</style>
+</head>
+<body>
+<main>
+  <nav class="tabs" style="margin-bottom:14px"><a class="tab" aria-pressed="true" href="index.html" style="text-decoration:none">Radar de liquidações</a><a class="tab" aria-pressed="false" href="oportunidades.html" style="text-decoration:none">Oportunidades</a></nav>
+  <h1>Radar de Liquidações</h1>
+  <p class="sub">S&amp;P 500 e Nasdaq 100: patamares onde se acumulam stops e chamadas de margem, e as datas em que o risco costuma subir. <span id="updated"></span></p>
+  <div id="demo"></div>
+
+  <section class="card" id="risk-card">
+    <h2>Risco de vendas forçadas hoje</h2>
+    <div class="risk">
+      <div class="gauge"><svg viewBox="0 0 132 72" id="gauge"></svg><div class="val" id="score">–</div></div>
+      <div>
+        <div class="risk-label" id="risk-label">–</div>
+        <div class="sub" style="margin:2px 0 0">Indicador heurístico (0–100), não é uma previsão.</div>
+      </div>
+    </div>
+    <ul class="factors" id="factors"></ul>
+  </section>
+
+  <section class="card">
+    <div class="tabs" id="idx-tabs">
+      <button class="tab" data-k="SPX" aria-pressed="true">S&amp;P 500</button>
+      <button class="tab" data-k="NDX" aria-pressed="false">Nasdaq 100</button>
+    </div>
+    <div class="row">
+      <div><span class="hero" id="last">–</span><span class="chg" id="chg"></span></div>
+      <div class="tabs" id="range-tabs" style="margin:0">
+        <button class="tab" data-r="63" aria-pressed="false">3M</button>
+        <button class="tab" data-r="126" aria-pressed="false">6M</button>
+        <button class="tab" data-r="252" aria-pressed="true">1A</button>
+      </div>
+    </div>
+    <div class="legend">
+      <span><i style="background:var(--s1)"></i>Fecho</span>
+      <span><i style="background:var(--s2)"></i>Média 50 sessões</span>
+      <span><i style="background:var(--s3)"></i>Média 200 sessões</span>
+      <span><i class="dash"></i>Patamares (mínimos e números redondos)</span>
+    </div>
+    <div class="chart-wrap"><svg id="chart" role="img" aria-label="Gráfico de preço com médias móveis e patamares"></svg><div class="tip" id="tip"></div></div>
+  </section>
+
+  <div class="grid2">
+    <section class="card">
+      <h2>Patamares de preço</h2>
+      <p class="sub" style="margin-top:-6px">Ordenados do mais alto ao mais baixo. A distância em "dias típicos" indica quantos movimentos diários médios (últimas 20 sessões) faltam até lá.</p>
+      <table class="ladder" id="ladder"></table>
+    </section>
+    <section class="card">
+      <h2>Volatilidade (VIX)</h2>
+      <div class="kpis" id="vix-kpis"></div>
+      <p class="sub" id="vix-note" style="margin:10px 0 0"></p>
+      <h3 style="margin-top:14px">Contexto do índice</h3>
+      <div class="kpis" id="ctx-kpis"></div>
+    </section>
+  </div>
+
+  <section class="card">
+    <h2>Janelas de risco · próximos 60 dias</h2>
+    <p class="sub" style="margin-top:-6px">Semanas com 2 ou mais eventos de importância alta aparecem destacadas.</p>
+    <ul class="cal" id="cal"></ul>
+  </section>
+
+  <section class="card">
+    <details>
+      <summary>Como ler esta página</summary>
+      <p><b>Patamares:</b> médias de 50 e 200 sessões, mínimos de 20, 60 e 250 sessões, e números redondos. É nestes níveis que se juntam muitos stops e gatilhos de fundos sistemáticos. Quando o preço os quebra, as vendas podem acelerar.</p>
+      <p><b>VIX:</b> abaixo de 15 o mercado está calmo, entre 20 e 30 está tenso e acima de 30 está em stress. Quando o VIX supera o VIX a 3 meses (curva invertida), o mercado está a pagar mais pela proteção imediata. É um sinal clássico de pânico.</p>
+      <p><b>Calendário:</b> vencimento de opções (3.ª sexta-feira) e, sobretudo, o <i>triple witching</i> trimestral. Junta ainda a decisão da Fed, os dados de inflação (CPI), o fim do trimestre e as sessões de pouca liquidez. A abertura a seguir a uma queda de 2% ou mais também é assinalada, porque é aí que se executam muitas chamadas de margem.</p>
+      <p><b>Limites:</b> não existem dados públicos de liquidações nas ações, como há nas cripto. Esta página mostra os níveis e as datas em que o risco é maior, não quando vai haver liquidações. Não é aconselhamento financeiro.</p>
+    </details>
+  </section>
+
+  <footer id="foot"></footer>
+</main>
+
+<script>
+/* ====== EVENTOS COM DATA FIXA (atualizar 1× por ano) ======
+   Fontes: federalreserve.gov (calendário FOMC, revisto a 12/11/2026) e bls.gov (calendário do CPI). */
+const FIXED_EVENTS = [
+  // FOMC: dia do anúncio (19:00 Lisboa no inverno, 2.º dia da reunião)
+  ["2026-12-09","fomc"],["2027-01-27","fomc"],["2027-03-17","fomc"],["2027-04-28","fomc"],
+  ["2027-06-09","fomc"],["2027-07-28","fomc"],["2027-09-15","fomc"],["2027-11-17","fomc"],
+  ["2027-10-27","fomc-strategy"],
+  // CPI: 13:30 Lisboa
+  ["2026-12-10","cpi"],["2027-01-13","cpi"],["2027-02-11","cpi"],["2027-03-10","cpi"],["2027-04-13","cpi"],
+  ["2027-05-12","cpi"],["2027-06-10","cpi"],["2027-07-14","cpi"],["2027-08-11","cpi"],["2027-09-14","cpi"],
+  ["2027-10-14","cpi"],["2027-11-10","cpi"],["2027-12-10","cpi"],
+];
+
+const EVT = {
+  "triple":  {t:"Triple witching", x:"Vencimento trimestral de opções e futuros. Grandes fluxos de cobertura e rolagem de posições.", imp:3},
+  "opex":    {t:"Vencimento mensal de opções", x:"Os market makers desfazem coberturas, o que pode amplificar movimentos.", imp:2},
+  "fomc":    {t:"Decisão da Fed (FOMC)", x:"Anúncio das taxas de juro, normalmente às 19:00 de Lisboa, seguido da conferência de imprensa.", imp:3},
+  "fomc-strategy": {t:"Reunião da Fed (só estratégia)", x:"Sem decisão de taxas.", imp:1},
+  "cpi":     {t:"Inflação EUA (CPI)", x:"Dado mais sensível para as expectativas de juros. Sai às 13:30 de Lisboa.", imp:3},
+  "qend":    {t:"Fim de trimestre", x:"Rebalanceamento de fundos de pensões e window dressing.", imp:2},
+  "mend":    {t:"Fim de mês", x:"Rebalanceamento mensal de carteiras.", imp:1},
+  "half":    {t:"Sessão curta", x:"Fecha às 13:00 de Nova Iorque. Pouca liquidez.", imp:1},
+  "holiday": {t:"Bolsa fechada", x:"", imp:0},
+  "thinweek":{t:"Semana de baixa liquidez", x:"Entre o Natal e o Ano Novo: pouca gente, movimentos exagerados.", imp:1},
+  "postdrop":{t:"Abertura após queda forte", x:"As chamadas de margem emitidas ao fecho são executadas na abertura.", imp:3},
+};
+const IMP = {3:["Alta","var(--critical)"],2:["Média","var(--serious)"],1:["Baixa","var(--muted)"],0:["–","var(--axis)"]};
+
+/* ====== Utilitários de datas (UTC, formato ISO) ====== */
+const D = (y,m,d) => new Date(Date.UTC(y,m-1,d));
+const iso = dt => dt.toISOString().slice(0,10);
+const fromIso = s => { const [y,m,d]=s.split("-").map(Number); return D(y,m,d); };
+const addDays = (dt,n) => new Date(dt.getTime()+n*86400000);
+const nthWeekday = (y,m,wd,n) => { let d=D(y,m,1); while(d.getUTCDay()!==wd) d=addDays(d,1); return addDays(d,7*(n-1)); };
+const lastWeekday = (y,m,wd) => { let d=addDays(D(y,m+1,1),-1); while(d.getUTCDay()!==wd) d=addDays(d,-1); return d; };
+function easter(y){ const a=y%19,b=Math.floor(y/100),c=y%100,d=Math.floor(b/4),e=b%4,f=Math.floor((b+8)/25),g=Math.floor((b-f+1)/3),
+  h=(19*a+b-d-g+15)%30,i=Math.floor(c/4),k=c%4,l=(32+2*e+2*i-h-k)%7,m=Math.floor((a+11*h+22*l)/451),
+  mo=Math.floor((h+l-7*m+114)/31),da=((h+l-7*m+114)%31)+1; return D(y,mo,da); }
+const holCache = {};
+function holidays(y){
+  if (holCache[y]) return holCache[y];
+  const H = {}, obs = dt => { const w=dt.getUTCDay(); return w===6?addDays(dt,-1):w===0?addDays(dt,1):dt; };
+  let ny=D(y,1,1); if(ny.getUTCDay()===0) ny=D(y,1,2); if(ny.getUTCDay()!==6) H[iso(ny)]="Ano Novo";
+  H[iso(nthWeekday(y,1,1,3))]="Dia de Martin Luther King";
+  H[iso(nthWeekday(y,2,1,3))]="Presidents' Day";
+  H[iso(addDays(easter(y),-2))]="Sexta-feira Santa";
+  H[iso(lastWeekday(y,5,1))]="Memorial Day";
+  H[iso(obs(D(y,6,19)))]="Juneteenth";
+  H[iso(obs(D(y,7,4)))]="Dia da Independência";
+  H[iso(nthWeekday(y,9,1,1))]="Labor Day";
+  H[iso(nthWeekday(y,11,4,4))]="Thanksgiving";
+  H[iso(obs(D(y,12,25)))]="Natal";
+  return holCache[y]=H;
+}
+const isHoliday = dt => !!holidays(dt.getUTCFullYear())[iso(dt)];
+const isBiz = dt => { const w=dt.getUTCDay(); return w!==0 && w!==6 && !isHoliday(dt); };
+const prevBiz = dt => { while(!isBiz(dt)) dt=addDays(dt,-1); return dt; };
+const nextBiz = dt => { dt=addDays(dt,1); while(!isBiz(dt)) dt=addDays(dt,1); return dt; };
+
+function buildEvents(fromDt, days, extra){
+  const end = addDays(fromDt, days), ev = [];
+  const push = (dt,k,note) => { const s=iso(dt); if (s>=iso(fromDt) && s<=iso(end)) ev.push({d:s,k,note}); };
+  for (let y=fromDt.getUTCFullYear(); y<=end.getUTCFullYear(); y++){
+    for (const [s,name] of Object.entries(holidays(y))) push(fromIso(s),"holiday",name);
+    for (let m=1;m<=12;m++){
+      const opex = prevBiz(nthWeekday(y,m,5,3));
+      push(opex, m%3===0 ? "triple" : "opex", iso(opex)!==iso(nthWeekday(y,m,5,3)) ? "Antecipado por feriado." : "");
+      const me = prevBiz(addDays(D(y,m+1,1),-1));
+      push(me, m%3===0 ? "qend" : "mend");
+    }
+    const tg = nthWeekday(y,11,4,4); push(addDays(tg,1),"half","Dia a seguir ao Thanksgiving.");
+    const xe = D(y,12,24); if (isBiz(xe)) push(xe,"half","Véspera de Natal.");
+    const tw = nextBiz(D(y,12,26)); push(tw,"thinweek");
+  }
+  for (const [s,k] of FIXED_EVENTS) push(fromIso(s),k);
+  for (const e of extra) push(fromIso(e.d),e.k,e.note);
+  // ordenar; no mesmo dia, importância maior primeiro
+  ev.sort((a,b)=> a.d<b.d?-1:a.d>b.d?1:(EVT[b.k].imp-EVT[a.k].imp));
+  return ev;
+}
+
+/* ====== Estatística ====== */
+const sma = (arr,n,i) => { if (i<n-1) return null; let s=0; for(let j=i-n+1;j<=i;j++) s+=arr[j]; return s/n; };
+const fmt = (v,dec=0) => v==null||isNaN(v) ? "–" : v.toLocaleString("pt-PT",{minimumFractionDigits:dec,maximumFractionDigits:dec});
+const pct = (v,dec=1) => (v>0?"+":"") + fmt(v*100,dec) + "%";
+const dateFmt = (s,opt={day:"2-digit",month:"short"}) => fromIso(s).toLocaleDateString("pt-PT",{...opt,timeZone:"UTC"});
+
+function analyse(S, step){
+  const c=S.close, h=S.high, l=S.low, n=c.length, i=n-1, last=c[i];
+  const ma50=sma(c,50,i), ma200=sma(c,200,i), ma20=sma(c,20,i);
+  const absMoves=[]; for(let j=Math.max(1,n-20);j<n;j++) absMoves.push(Math.abs(c[j]/c[j-1]-1));
+  const avgMove = absMoves.reduce((a,b)=>a+b,0)/absMoves.length;
+  const minL = k => Math.min(...l.slice(Math.max(0,n-k)));
+  const maxH = k => Math.max(...h.slice(Math.max(0,n-k)));
+  const hi52 = maxH(252);
+  const levels = [
+    {name:"Máximo de 52 semanas", v:hi52, tag:"resistência"},
+    {name:"Média de 50 sessões", v:ma50, tag:"tendência de curto prazo"},
+    {name:"Média de 200 sessões", v:ma200, tag:"linha que separa mercado bull de bear"},
+    {name:"Mínimo de 20 sessões", v:minL(20), tag:"stops de curto prazo"},
+    {name:"Mínimo de 60 sessões", v:minL(60), tag:"stops de médio prazo"},
+    {name:"Mínimo de 250 sessões", v:minL(250), tag:"suporte maior"},
+  ];
+  // números redondos: 2 abaixo e 1 acima
+  const below = Math.floor(last/step)*step;
+  levels.push({name:"Número redondo", v:below+step, tag:"psicológico", round:true});
+  levels.push({name:"Número redondo", v:below, tag:"psicológico", round:true});
+  levels.push({name:"Número redondo", v:below-step, tag:"psicológico", round:true});
+  for (const L of levels){ L.dist = L.v/last-1; L.days = Math.abs(L.dist)/avgMove; }
+  levels.sort((a,b)=>b.v-a.v);
+  // juntar mínimos que coincidem (ex.: mínimo de 20 e de 60 sessões no mesmo dia)
+  for (let j=levels.length-1;j>0;j--){
+    const a=levels[j-1], b=levels[j];
+    if (!a.round && !b.round && a.name.startsWith("Mínimo") && b.name.startsWith("Mínimo") && Math.abs(a.v/b.v-1)<0.001){
+      a.name = a.name.replace(" sessões","") + " / " + b.name.replace("Mínimo de ",""); a.tag = b.tag; levels.splice(j,1);
+    }
+  }
+  return {last, prev:c[i-1], chg:last/c[i-1]-1, ma20, ma50, ma200, hi52, dd:last/hi52-1, avgMove, levels,
+          date:S.dates[i]};
+}
+
+/* ====== Render ====== */
+let DATA, state = {k:"SPX", r:252};
+const $ = id => document.getElementById(id);
+const STEP = {SPX:100, NDX:500};
+
+function renderRisk(){
+  const spx=analyse(DATA.series.SPX,STEP.SPX), ndx=analyse(DATA.series.NDX,STEP.NDX);
+  const vixS=DATA.series.VIX, v3S=DATA.series.VIX3M;
+  const vix = vixS ? vixS.close.at(-1) : null, v3 = v3S ? v3S.close.at(-1) : null;
+  const worstChg = Math.min(spx.chg, ndx.chg);
+  const today = fromIso(spx.date);
+  const soon = buildEvents(addDays(today,1), 5, []).filter(e=>EVT[e.k].imp>=2);
+  const soonHigh = soon.filter(e=>EVT[e.k].imp===3);
+  const F = [
+    ["S&P 500 abaixo da média de 200 sessões", spx.last<spx.ma200, 20],
+    ["S&P 500 abaixo da média de 50 sessões", spx.last<spx.ma50, 10],
+    [`Queda desde o máximo de 52 semanas: ${pct(spx.dd)}`, spx.dd<=-0.10?15:spx.dd<=-0.05?7:0, null],
+    [`VIX em ${fmt(vix,1)}`, vix==null?0:vix>=30?25:vix>=20?12:0, null],
+    ["Curva do VIX invertida (VIX acima do VIX3M)", vix!=null&&v3!=null&&vix>v3, 15],
+    [`Última sessão: S&P ${pct(spx.chg)}, Nasdaq ${pct(ndx.chg)}`, worstChg<=-0.02?15:worstChg<=-0.01?5:0, null],
+    [soon.length?`Eventos nos próximos 5 dias: ${soon.map(e=>EVT[e.k].t).join(", ")}`:"Sem eventos relevantes nos próximos 5 dias",
+      Math.min(10, soonHigh.length*5 + (soon.length-soonHigh.length)*2), null],
+  ].map(([label,cond,pts]) => ({label, pts: pts==null ? cond : (cond?pts:0), max: pts}));
+  const score = Math.min(100, F.reduce((a,f)=>a+f.pts,0));
+  const lvl = score>=60?["Extremo","var(--critical)"]:score>=40?["Elevado","var(--serious)"]:score>=20?["Moderado","var(--warning)"]:["Baixo","var(--good)"];
+  $("score").textContent = score;
+  $("risk-label").innerHTML = `<span class="dot" style="background:${lvl[1]}"></span>${lvl[0]}`;
+  $("factors").innerHTML = F.map(f=>`<li class="${f.pts?"":"off"}"><span>${f.label}</span><span class="pts">${f.pts?"+"+f.pts:"0"}</span></li>`).join("");
+  // semicírculo
+  const a = Math.PI*(1-score/100), cx=66, cy=66, r=54;
+  const arc = (a0,a1) => `M${cx+r*Math.cos(a0)},${cy-r*Math.sin(a0)} A${r},${r} 0 0 1 ${cx+r*Math.cos(a1)},${cy-r*Math.sin(a1)}`;
+  $("gauge").innerHTML = `<path d="${arc(Math.PI,0)}" stroke="var(--grid)" stroke-width="10" fill="none" stroke-linecap="round"/>`+
+    (score>0?`<path d="${arc(Math.PI,a)}" stroke="${lvl[1]}" stroke-width="10" fill="none" stroke-linecap="round"/>`:"");
+}
+
+function renderIndex(){
+  const S = DATA.series[state.k], A = analyse(S, STEP[state.k]);
+  $("last").textContent = fmt(A.last,2);
+  $("chg").innerHTML = `<span class="${A.chg>=0?"up":"down"}">${A.chg>=0?"▲":"▼"} ${pct(A.chg,2)}</span> <span style="color:var(--muted);font-weight:400">${dateFmt(A.date)}</span>`;
+  // escada
+  const rows = A.levels.map(L=>({...L})); rows.push({name:"Preço atual", v:A.last, price:true});
+  rows.sort((a,b)=>b.v-a.v);
+  const maxDays = Math.max(...A.levels.map(L=>L.days), 1);
+  $("ladder").innerHTML = `<tr><td style="color:var(--muted);font-size:11px">Nível</td><td class="n" style="color:var(--muted);font-size:11px">Valor</td><td class="n" style="color:var(--muted);font-size:11px">Distância</td><td class="n" style="color:var(--muted);font-size:11px">Dias típicos</td></tr>` +
+    rows.map(L => L.price
+      ? `<tr class="price"><td>Preço atual</td><td class="n">${fmt(L.v,0)}</td><td class="n">–</td><td class="n">–</td></tr>`
+      : `<tr><td>${L.name}<span class="tag">${L.tag}</span></td><td class="n">${fmt(L.v,0)}</td><td class="n ${L.dist<0?"down":"up"}">${pct(L.dist)}</td><td class="n">${fmt(L.days,1)}</td></tr>`
+    ).join("");
+  // contexto
+  $("ctx-kpis").innerHTML = [
+    [pct(A.dd), "Desde o máximo de 52 semanas"],
+    [pct(A.ma200 ? A.last/A.ma200-1 : NaN), "Distância à média de 200"],
+    [fmt(A.avgMove*100,2)+"%", "Movimento diário típico"],
+  ].map(([v,l])=>`<div class="kpi"><div class="v">${v}</div><div class="l">${l}</div></div>`).join("");
+  renderChart(S, A);
+}
+
+function renderVix(){
+  const V = DATA.series.VIX, V3 = DATA.series.VIX3M;
+  if (!V){ $("vix-kpis").innerHTML = `<div class="sub">Sem dados do VIX.</div>`; return; }
+  const v = V.close.at(-1), v3 = V3 ? V3.close.at(-1) : null;
+  const hi = Math.max(...V.close.slice(-252));
+  const reg = v>=30?["Stress","var(--critical)"]:v>=20?["Tenso","var(--serious)"]:v>=15?["Normal","var(--warning)"]:["Calmo","var(--good)"];
+  $("vix-kpis").innerHTML = [
+    [fmt(v,1), `<span class="pill"><span class="dot" style="background:${reg[1]};width:8px;height:8px"></span>${reg[0]}</span>`],
+    [v3!=null?fmt(v3,1):"–", "VIX a 3 meses"],
+    [fmt(hi,1), "Máximo de 12 meses"],
+  ].map(([val,l])=>`<div class="kpi"><div class="v">${val}</div><div class="l">${l}</div></div>`).join("");
+  $("vix-note").textContent = v3==null ? "" : v>v3
+    ? "Curva invertida: a proteção imediata está mais cara do que a de 3 meses. Este padrão costuma aparecer durante vendas em pânico."
+    : `Curva normal (VIX ${fmt((v/v3)*100,0)}% do VIX3M). Acima de 100% fica invertida, sinal de stress.`;
+}
+
+function renderCalendar(){
+  const spx = analyse(DATA.series.SPX,STEP.SPX), ndx = analyse(DATA.series.NDX,STEP.NDX);
+  const extra = [];
+  const lastDt = fromIso(spx.date);
+  if (Math.min(spx.chg,ndx.chg) <= -0.02) extra.push({d:iso(nextBiz(lastDt)), k:"postdrop", note:`Última sessão: S&P ${pct(spx.chg)}, Nasdaq ${pct(ndx.chg)}.`});
+  const now = new Date(), today = D(now.getFullYear(), now.getMonth()+1, now.getDate());
+  const ev = buildEvents(today, 60, extra);
+  const weekKey = s => { const d=fromIso(s); return iso(addDays(d, -((d.getUTCDay()+6)%7))); };
+  const hotWeeks = {}; for (const e of ev) if (EVT[e.k].imp===3) hotWeeks[weekKey(e.d)]=(hotWeeks[weekKey(e.d)]||0)+1;
+  let html="", wk=null;
+  for (const e of ev){
+    const w = weekKey(e.d);
+    if (w!==wk){ wk=w; const hot=(hotWeeks[w]||0)>=2;
+      html += `<li class="week ${hot?"hot":""}" style="display:block;border:0">Semana de ${dateFmt(w)}${hot?" · semana carregada":""}</li>`; }
+    const E = EVT[e.k], im = IMP[E.imp];
+    const title = e.k==="holiday" ? `${E.t}: ${e.note}` : E.t;
+    const x = [E.x, e.k!=="holiday"?e.note:""].filter(Boolean).join(" ");
+    html += `<li><div class="d"><b>${dateFmt(e.d,{day:"2-digit",month:"short"})}</b>${fromIso(e.d).toLocaleDateString("pt-PT",{weekday:"short",timeZone:"UTC"})}</div>
+      <div class="t">${title}<div class="x">${x}</div></div>
+      <div>${E.imp?`<span class="imp"><span class="dot" style="background:${im[1]};width:7px;height:7px"></span>${im[0]}</span>`:""}</div></li>`;
+  }
+  $("cal").innerHTML = html || `<li>Sem eventos.</li>`;
+}
+
+function renderChart(S, A){
+  const svg = $("chart"), W = svg.clientWidth || 600, H = 280;
+  const m = {l:6, r:54, t:10, b:22};
+  const n = S.close.length, start = Math.max(0, n-state.r);
+  const idx = []; for (let i=start;i<n;i++) idx.push(i);
+  const ma50 = idx.map(i=>sma(S.close,50,i)), ma200 = idx.map(i=>sma(S.close,200,i));
+  const close = idx.map(i=>S.close[i]);
+  const lv = A.levels.filter(L=>L.name.startsWith("Mínimo")||L.round);
+  const vals = [...close, ...ma50.filter(v=>v), ...ma200.filter(v=>v), ...lv.map(L=>L.v)];
+  let lo = Math.min(...vals), hi = Math.max(...vals); const pad=(hi-lo)*0.04; lo-=pad; hi+=pad;
+  const x = j => m.l + j*(W-m.l-m.r)/(idx.length-1);
+  const y = v => m.t + (hi-v)*(H-m.t-m.b)/(hi-lo);
+  const path = arr => { let d="", pen=false; arr.forEach((v,j)=>{ if(v==null){pen=false;return;} d+=(pen?"L":"M")+x(j).toFixed(1)+","+y(v).toFixed(1); pen=true; }); return d; };
+  // grelha
+  const ticks=[]; const raw=(hi-lo)/4, mag=Math.pow(10,Math.floor(Math.log10(raw))); const st=[1,2,2.5,5,10].map(s=>s*mag).find(s=>s>=raw);
+  for (let v=Math.ceil(lo/st)*st; v<=hi; v+=st) ticks.push(v);
+  let g = ticks.map(v=>`<line x1="${m.l}" x2="${W-m.r}" y1="${y(v)}" y2="${y(v)}" stroke="var(--grid)" stroke-width="1"/>
+    <text x="${W-m.r+6}" y="${y(v)+4}" font-size="11" fill="var(--muted)" style="font-variant-numeric:tabular-nums">${fmt(v,0)}</text>`).join("");
+  // eixo de datas: ~4 marcas
+  const nt = 4; for (let k=0;k<nt;k++){ const j=Math.round(k*(idx.length-1)/(nt-1)); const s=S.dates[idx[j]];
+    g += `<text x="${x(j)}" y="${H-6}" font-size="11" fill="var(--muted)" text-anchor="${k===0?"start":k===nt-1?"end":"middle"}">${fromIso(s).toLocaleDateString("pt-PT",{month:"short",year:"2-digit",timeZone:"UTC"})}</text>`; }
+  // patamares (linhas tracejadas, rótulo à direita só se não colidirem)
+  const used=[];
+  const lvSvg = lv.map(L=>{ const yy=y(L.v); const clash=used.some(u=>Math.abs(u-yy)<12); if(!clash) used.push(yy);
+    const short = L.round ? fmt(L.v,0) : L.name.replace("Mínimo de ","Mín. ").replace(" sessões","");
+    return `<line x1="${m.l}" x2="${W-m.r}" y1="${yy}" y2="${yy}" stroke="var(--muted)" stroke-width="1" stroke-dasharray="4 3" opacity=".8"/>`+
+      (clash||L.round?"":`<text x="${m.l+4}" y="${yy-4}" font-size="10.5" fill="var(--ink2)">${short}</text>`); }).join("");
+  svg.setAttribute("viewBox",`0 0 ${W} ${H}`);
+  svg.innerHTML = g + lvSvg +
+    `<path d="${path(ma200)}" fill="none" stroke="var(--s3)" stroke-width="2" stroke-linejoin="round"/>`+
+    `<path d="${path(ma50)}" fill="none" stroke="var(--s2)" stroke-width="2" stroke-linejoin="round"/>`+
+    `<path d="${path(close)}" fill="none" stroke="var(--s1)" stroke-width="2" stroke-linejoin="round"/>`+
+    `<line id="xh" y1="${m.t}" y2="${H-m.b}" stroke="var(--axis)" stroke-width="1" visibility="hidden"/>`+
+    `<circle id="xd" r="4" fill="var(--s1)" stroke="var(--surface)" stroke-width="2" visibility="hidden"/>`+
+    `<rect x="${m.l}" y="0" width="${W-m.l-m.r}" height="${H}" fill="transparent" id="hit"/>`;
+  const tip=$("tip"), hit=$("hit"), xh=$("xh"), xd=$("xd");
+  const move = ev => {
+    const r = svg.getBoundingClientRect(); const px = (ev.clientX - r.left) * (W/r.width);
+    const j = Math.max(0, Math.min(idx.length-1, Math.round((px-m.l)/((W-m.l-m.r)/(idx.length-1)))));
+    const X=x(j); xh.setAttribute("x1",X); xh.setAttribute("x2",X); xh.setAttribute("visibility","visible");
+    xd.setAttribute("cx",X); xd.setAttribute("cy",y(close[j])); xd.setAttribute("visibility","visible");
+    tip.innerHTML = `<b>${dateFmt(S.dates[idx[j]],{day:"2-digit",month:"short",year:"numeric"})}</b>
+      <div><span class="k" style="background:var(--s1)"></span>Fecho ${fmt(close[j],2)}</div>
+      <div><span class="k" style="background:var(--s2)"></span>Média 50: ${fmt(ma50[j],0)}</div>
+      <div><span class="k" style="background:var(--s3)"></span>Média 200: ${fmt(ma200[j],0)}</div>`;
+    tip.style.display="block";
+    const left = X*(r.width/W); const tw = tip.offsetWidth;
+    tip.style.left = Math.max(0, Math.min(r.width-tw, left + (left > r.width/2 ? -tw-12 : 12))) + "px";
+    tip.style.top = "8px";
+  };
+  const leave = () => { tip.style.display="none"; xh.setAttribute("visibility","hidden"); xd.setAttribute("visibility","hidden"); };
+  hit.addEventListener("pointermove", move); hit.addEventListener("pointerdown", move); hit.addEventListener("pointerleave", leave);
+}
+
+function bindTabs(groupId, attr, key, parse){
+  $(groupId).addEventListener("click", e => {
+    const b = e.target.closest("button"); if(!b) return;
+    state[key] = parse(b.dataset[attr]);
+    for (const x of $(groupId).querySelectorAll("button")) x.setAttribute("aria-pressed", x===b);
+    renderIndex();
+  });
+}
+
+function renderAll(){
+  const u = new Date(DATA.updated);
+  $("updated").textContent = `Atualizado: ${u.toLocaleString("pt-PT",{dateStyle:"medium",timeStyle:"short"})}.`;
+  if (DATA.demo) $("demo").innerHTML = `<div class="demo"><b>Dados de demonstração.</b> Valores simulados, só para ver o aspeto da página. No GitHub, os dados reais são atualizados todos os dias pela Action.</div>`;
+  $("foot").textContent = `Fonte dos preços: ${DATA.source}. Datas da Fed: federalreserve.gov. CPI: bls.gov. Feriados calculados segundo as regras da NYSE. Informação, não aconselhamento financeiro.`;
+  renderRisk(); renderIndex(); renderVix(); renderCalendar();
+}
+
+async function load(){
+  const emb = document.getElementById("embedded-data");
+  try {
+    if (emb) DATA = JSON.parse(emb.textContent);
+    else { const r = await fetch("data/market.json?v="+Date.now()); if(!r.ok) throw new Error(r.status); DATA = await r.json(); }
+    if (!DATA.series || !DATA.series.SPX || !DATA.series.NDX) throw new Error("dados incompletos");
+    bindTabs("idx-tabs","k","k",s=>s); bindTabs("range-tabs","r","r",Number);
+    renderAll();
+    let t; addEventListener("resize", ()=>{ clearTimeout(t); t=setTimeout(renderIndex,150); });
+  } catch(e){
+    $("risk-card").innerHTML = `<p class="err">Não foi possível carregar data/market.json (${e.message}). Corre a Action "Atualizar dados de mercado" no separador Actions do repositório.</p>`;
+  }
+}
+load();
+</script>
+</body>
+</html>

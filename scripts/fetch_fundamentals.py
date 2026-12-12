@@ -101,18 +101,18 @@ def wiki_table(page, min_rows):
 
     cands = []
     for t in p.tables:
-        if len(t["rows"]) < 2:
-            continue
-        head = [h.lower() for h in t["rows"][0]]
-        ci = ticker_col(head)
-        if ci is None:
-            continue
-        score = (t["id"] == "constituents", len(t["rows"]))
-        cands.append((score, t, head, ci))
+        for hi, row in enumerate(t["rows"][:3]):
+            head = [h.lower() for h in row]
+            ci = ticker_col(head)
+            if ci is not None:
+                body = t["rows"][hi + 1:]
+                cands.append(((t["id"] == "constituents", len(body)), body, head, ci))
+                break
     if not cands:
-        raise RuntimeError(f"nenhuma tabela com coluna de tickers em {page}")
+        resumo = [" | ".join(t["rows"][0])[:80] for t in p.tables if t["rows"]][:12]
+        raise RuntimeError(f"nenhuma tabela com coluna de tickers em {page}. Cabeçalhos encontrados: {resumo}")
     cands.sort(key=lambda c: c[0], reverse=True)
-    _, t, head, ci_sym = cands[0]
+    _, body, head, ci_sym = cands[0]
 
     def col(*names):
         for i, h in enumerate(head):
@@ -122,7 +122,7 @@ def wiki_table(page, min_rows):
 
     ci_name, ci_sec = col("security", "company"), col("gics sector", "sector", "industry")
     out = {}
-    for r in t["rows"][1:]:
+    for r in body:
         if len(r) <= ci_sym:
             continue
         sym = r[ci_sym].strip().upper().replace(".", "-")
@@ -134,6 +134,43 @@ def wiki_table(page, min_rows):
         }
     if len(out) < min_rows:
         raise RuntimeError(f"{page}: só {len(out)} tickers lidos (cabeçalho: {head})")
+    return out
+
+
+def nasdaq_official():
+    """Lista oficial do Nasdaq-100 na API pública da Nasdaq (sem setor)."""
+    req = urllib.request.Request("https://api.nasdaq.com/api/quote/list-type/nasdaq100",
+                                 headers={"User-Agent": UA, "Accept": "application/json, text/plain, */*",
+                                          "Origin": "https://www.nasdaq.com", "Referer": "https://www.nasdaq.com/"})
+    with urllib.request.urlopen(req, timeout=30) as r:
+        data = json.loads(r.read().decode("utf-8"))
+
+    def find_rows(o):  # procura a primeira lista de objetos com "symbol"
+        if isinstance(o, list) and o and isinstance(o[0], dict) and "symbol" in o[0]:
+            return o
+        if isinstance(o, dict):
+            for v in o.values():
+                f = find_rows(v)
+                if f:
+                    return f
+        if isinstance(o, list):
+            for v in o:
+                f = find_rows(v)
+                if f:
+                    return f
+        return None
+
+    rows = find_rows(data) or []
+    out = {}
+    for r in rows:
+        sym = str(r.get("symbol", "")).strip().upper().replace(".", "-")
+        if sym:
+            name = str(r.get("companyName") or r.get("name") or sym)
+            for suf in (" Class A Common Stock", " Class C Capital Stock", " Common Stock", " Ordinary Shares", " American Depositary Shares"):
+                name = name.replace(suf, "")
+            out[sym] = {"n": name.strip(), "sec": ""}
+    if len(out) < 80:
+        raise RuntimeError(f"API da Nasdaq: só {len(out)} ações")
     return out
 
 
@@ -158,10 +195,15 @@ def load_universe():
             print("A usar a lista anterior (data/universe.json).")
             return prev
         raise
-    try:
-        ndx = wiki_table("Nasdaq-100", 80)
-    except Exception as e:
-        print("Aviso: Nasdaq-100 da Wikipedia falhou:", e)
+    ndx = {}
+    for nome, fn in (("API da Nasdaq", nasdaq_official), ("Wikipedia", lambda: wiki_table("Nasdaq-100", 80))):
+        try:
+            ndx = fn()
+            print(f"Nasdaq-100 via {nome}: {len(ndx)} ações")
+            break
+        except Exception as e:
+            print(f"Aviso: Nasdaq-100 via {nome} falhou:", e)
+    if not ndx:
         # mantém as ações do Nasdaq da lista anterior, se houver; senão continua só com o S&P 500
         ndx = {k: v for k, v in prev.items() if "NDX" in v.get("idx", [])}
     uni = {}
@@ -209,7 +251,13 @@ def raw(d, *keys):
     return d if isinstance(d, (int, float)) else None
 
 
-MODULES = "price,financialData,defaultKeyStatistics,summaryDetail,earningsTrend"
+MODULES = "price,financialData,defaultKeyStatistics,summaryDetail,earningsTrend,assetProfile"
+YAHOO_TO_GICS = {
+    "Technology": "Information Technology", "Communication Services": "Communication Services",
+    "Consumer Cyclical": "Consumer Discretionary", "Consumer Defensive": "Consumer Staples", "Healthcare": "Health Care",
+    "Financial Services": "Financials", "Industrials": "Industrials", "Energy": "Energy", "Utilities": "Utilities",
+    "Real Estate": "Real Estate", "Basic Materials": "Materials",
+}
 
 
 def fetch_one(sym):
@@ -250,7 +298,9 @@ def fetch_one(sym):
     def r(v, n=4):
         return None if v is None else round(v, n)
 
+    ysec = (res.get("assetProfile") or {}).get("sector")
     return {
+        "ysec": YAHOO_TO_GICS.get(ysec, ysec),
         "p": r(p, 2),
         "cur": pr.get("currency"),
         "t": r(raw(fd, "targetMeanPrice"), 2),
@@ -286,7 +336,11 @@ def main():
         for sym, d in zip(syms, ex.map(fetch_one, syms)):
             done += 1
             if d and d.get("p"):
-                stocks.append({"s": sym, **uni[sym], **d})
+                ysec = d.pop("ysec", None)
+                row = {"s": sym, **uni[sym], **d}
+                if not row.get("sec") and ysec:
+                    row["sec"] = ysec  # ações só do Nasdaq: setor vindo da Yahoo
+                stocks.append(row)
             if done % 100 == 0:
                 print(f"  {done}/{len(syms)}")
     ok = len(stocks)

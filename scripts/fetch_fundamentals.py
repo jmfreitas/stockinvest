@@ -37,57 +37,82 @@ def get(url, timeout=30):
 
 
 # ---------- Lista de ações (Wikipedia) ----------
-class TableParser(HTMLParser):
-    """Extrai as linhas (texto das células) da tabela com um dado id."""
+class TablesParser(HTMLParser):
+    """Extrai todas as tabelas de topo da página: id, classes e linhas (texto das células)."""
 
-    def __init__(self, table_id):
+    def __init__(self):
         super().__init__()
-        self.tid, self.inside, self.depth = table_id, False, 0
-        self.rows, self.row, self.cell = [], None, None
+        self.tables, self.cur, self.depth = [], None, 0
+        self.row, self.cell = None, None
 
     def handle_starttag(self, tag, attrs):
         if tag == "table":
-            if self.inside:
+            if self.cur is not None:
                 self.depth += 1
-            elif dict(attrs).get("id") == self.tid:
-                self.inside, self.depth = True, 0
+            else:
+                a = dict(attrs)
+                self.cur, self.depth = {"id": a.get("id") or "", "cls": a.get("class") or "", "rows": []}, 0
             return
-        if not self.inside or self.depth:
+        if self.cur is None or self.depth:
             return
         if tag == "tr":
             self.row = []
         elif tag in ("td", "th") and self.row is not None:
             self.cell = []
+        elif tag in ("sup", "style") and self.cell is not None:
+            self.cell.append("\x00")  # marca para ignorar notas de rodapé [1]
 
     def handle_endtag(self, tag):
-        if not self.inside:
+        if self.cur is None:
             return
         if tag == "table":
             if self.depth == 0:
-                self.inside = False
+                self.tables.append(self.cur)
+                self.cur = None
             else:
                 self.depth -= 1
         elif self.depth:
             return
         elif tag in ("td", "th") and self.cell is not None and self.row is not None:
-            self.row.append(" ".join("".join(self.cell).split()))
+            txt = "".join(self.cell).split("\x00")[0]
+            self.row.append(" ".join(txt.split()))
             self.cell = None
         elif tag == "tr" and self.row is not None:
             if self.row:
-                self.rows.append(self.row)
+                self.cur["rows"].append(self.row)
             self.row = None
 
     def handle_data(self, data):
-        if self.inside and self.cell is not None:
+        if self.cur is not None and self.cell is not None and not self.depth:
             self.cell.append(data)
 
 
-def wiki_table(page):
-    p = TableParser("constituents")
+def wiki_table(page, min_rows):
+    """Devolve {ticker: {n, sec}} da tabela de componentes de uma página da Wikipedia.
+    Escolhe a tabela com id "constituents" ou, se não existir, a maior tabela com uma coluna de tickers."""
+    p = TablesParser()
     p.feed(get("https://en.wikipedia.org/wiki/" + page))
-    if len(p.rows) < 2:
-        raise RuntimeError(f"tabela não encontrada em {page}")
-    head = [h.lower() for h in p.rows[0]]
+
+    def ticker_col(head):
+        for i, h in enumerate(head):
+            if h in ("symbol", "ticker", "ticker symbol") or h.startswith("ticker") or h.startswith("symbol"):
+                return i
+        return None
+
+    cands = []
+    for t in p.tables:
+        if len(t["rows"]) < 2:
+            continue
+        head = [h.lower() for h in t["rows"][0]]
+        ci = ticker_col(head)
+        if ci is None:
+            continue
+        score = (t["id"] == "constituents", len(t["rows"]))
+        cands.append((score, t, head, ci))
+    if not cands:
+        raise RuntimeError(f"nenhuma tabela com coluna de tickers em {page}")
+    cands.sort(key=lambda c: c[0], reverse=True)
+    _, t, head, ci_sym = cands[0]
 
     def col(*names):
         for i, h in enumerate(head):
@@ -95,48 +120,66 @@ def wiki_table(page):
                 return i
         return None
 
-    ci_sym, ci_name, ci_sec = col("symbol", "ticker"), col("security", "company"), col("gics sector", "sector")
-    if ci_sym is None:
-        raise RuntimeError(f"coluna do ticker não encontrada em {page}: {head}")
+    ci_name, ci_sec = col("security", "company"), col("gics sector", "sector", "industry")
     out = {}
-    for r in p.rows[1:]:
+    for r in t["rows"][1:]:
         if len(r) <= ci_sym:
             continue
-        sym = r[ci_sym].strip().replace(".", "-")
-        if not sym or len(sym) > 8:
+        sym = r[ci_sym].strip().upper().replace(".", "-")
+        if not sym or len(sym) > 8 or not sym.replace("-", "").isalnum():
             continue
         out[sym] = {
             "n": r[ci_name] if ci_name is not None and ci_name < len(r) else sym,
             "sec": r[ci_sec] if ci_sec is not None and ci_sec < len(r) else "",
         }
+    if len(out) < min_rows:
+        raise RuntimeError(f"{page}: só {len(out)} tickers lidos (cabeçalho: {head})")
     return out
 
 
+ICB_TO_GICS = {
+    "Technology": "Information Technology", "Telecommunications": "Communication Services",
+    "Basic Materials": "Materials", "Health Care": "Health Care", "Financials": "Financials",
+    "Industrials": "Industrials", "Consumer Discretionary": "Consumer Discretionary",
+    "Consumer Staples": "Consumer Staples", "Energy": "Energy", "Utilities": "Utilities", "Real Estate": "Real Estate",
+}
+
+
 def load_universe():
+    prev = {}
+    if os.path.exists(UNIV):
+        with open(UNIV, encoding="utf-8") as f:
+            prev = json.load(f)
     try:
-        spx = wiki_table("List_of_S%26P_500_companies")
-        ndx = wiki_table("Nasdaq-100")
-        if len(spx) < 400 or len(ndx) < 90:
-            raise RuntimeError(f"listas incompletas (S&P {len(spx)}, Nasdaq {len(ndx)})")
-        uni = {}
-        for sym, v in spx.items():
-            uni[sym] = {**v, "idx": ["SPX"]}
-        for sym, v in ndx.items():
-            if sym in uni:
-                uni[sym]["idx"].append("NDX")
-            else:
-                uni[sym] = {**v, "idx": ["NDX"]}
-        os.makedirs(os.path.dirname(UNIV), exist_ok=True)
-        with open(UNIV, "w", encoding="utf-8") as f:
-            json.dump(uni, f, ensure_ascii=False, separators=(",", ":"))
-        print(f"Lista: {len(spx)} S&P 500, {len(ndx)} Nasdaq 100, {len(uni)} únicas")
-        return uni
+        spx = wiki_table("List_of_S%26P_500_companies", 400)
     except Exception as e:
-        print("Aviso: Wikipedia falhou:", e)
-        if os.path.exists(UNIV):
-            with open(UNIV, encoding="utf-8") as f:
-                return json.load(f)
+        print("Aviso: S&P 500 da Wikipedia falhou:", e)
+        if prev:
+            print("A usar a lista anterior (data/universe.json).")
+            return prev
         raise
+    try:
+        ndx = wiki_table("Nasdaq-100", 80)
+    except Exception as e:
+        print("Aviso: Nasdaq-100 da Wikipedia falhou:", e)
+        # mantém as ações do Nasdaq da lista anterior, se houver; senão continua só com o S&P 500
+        ndx = {k: v for k, v in prev.items() if "NDX" in v.get("idx", [])}
+    uni = {}
+    for sym, v in spx.items():
+        uni[sym] = {**v, "idx": ["SPX"]}
+    for sym, v in ndx.items():
+        v = {"n": v.get("n", sym), "sec": v.get("sec", "")}
+        if sym in uni:
+            uni[sym]["idx"].append("NDX")
+        else:
+            # o Nasdaq na Wikipedia usa a classificação ICB; converter para os nomes GICS do S&P 500
+            v["sec"] = ICB_TO_GICS.get(v["sec"], v["sec"])
+            uni[sym] = {**v, "idx": ["NDX"]}
+    os.makedirs(os.path.dirname(UNIV), exist_ok=True)
+    with open(UNIV, "w", encoding="utf-8") as f:
+        json.dump(uni, f, ensure_ascii=False, separators=(",", ":"))
+    print(f"Lista: {len(spx)} S&P 500, {len(ndx)} Nasdaq 100, {len(uni)} únicas")
+    return uni
 
 
 # ---------- Yahoo quoteSummary ----------

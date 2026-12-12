@@ -257,7 +257,14 @@ function bind(){
 async function load(){
   try {
     const emb = document.getElementById("embedded-data");
-    const D = emb ? JSON.parse(emb.textContent) : await (await fetch("data/fundamentals.json?v="+Date.now())).json();
+    let D;
+    if (emb) D = JSON.parse(emb.textContent);
+    else {
+      const r = await fetch("data/fundamentals.json?v="+Date.now());
+      if (r.status === 404) throw new Error("ainda não há preços-alvo: o passo dos fundamentais não correu com sucesso. Muitas vezes é a Yahoo a bloquear os servidores do GitHub. Nesse caso, corre no teu computador: python scripts/fetch_fundamentals.py, depois git add data, commit e push");
+      if (!r.ok) throw new Error("erro " + r.status);
+      D = await r.json();
+    }
     ALL = D.stocks.map(x => ({...x,
       idx: x.idx || [], up: x.t && x.p ? x.t/x.p-1 : null, dd: x.h52 && x.p ? x.p/x.h52-1 : null }));
     for (const x of ALL) x.al = alerts(x);
@@ -268,7 +275,7 @@ async function load(){
     $("foot").textContent = `Fonte: ${D.source}. Os preços-alvo são o consenso a 12 meses e podem estar desatualizados. Informação, não aconselhamento financeiro.`;
     bind(); render();
   } catch(e) {
-    $("note").innerHTML = `<p class="err">Não foi possível carregar data/fundamentals.json (${e.message}). Corre a Action "Atualizar dados de mercado" no separador Actions.</p>`;
+    $("note").innerHTML = `<p class="err">Não foi possível carregar data/fundamentals.json: ${e.message}.</p>`;
   }
 }
 load();

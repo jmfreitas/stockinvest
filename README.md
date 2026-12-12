@@ -26,7 +26,6 @@ Os dados são atualizados automaticamente todos os dias úteis por uma GitHub Ac
 
 ## Instalar (5 minutos)
 
-0. Move `setup/update-data.yml` para `.github/workflows/update-data.yml` e apaga a pasta `setup`.
 
 1. Cria um repositório novo no GitHub (ex.: `radar-liquidacoes`), público, ou privado se tiveres um plano pago com Pages.
 2. Carrega todos os ficheiros desta pasta, incluindo a pasta `.github` e o ficheiro `.nojekyll`.
@@ -45,7 +44,13 @@ A partir daí, a Action corre todos os dias úteis às 21:45 UTC, depois do fech
   As datas atuais vão até dezembro de 2027.
 - **Feriados, vencimentos de opções e fins de trimestre** são calculados automaticamente.
 - O passo dos fundamentais está marcado como opcional: se a Yahoo o bloquear, os preços continuam a ser atualizados e a página das oportunidades mostra os dados da última corrida boa.
-- Se a Action falhar (a Yahoo às vezes bloqueia pedidos), recebes um email do GitHub e a página continua com os últimos dados bons. O script tenta a Stooq como alternativa para os índices.
+- **Fontes dos preços**: a Yahoo bloqueia muitas vezes os servidores do GitHub (erro 429). Por isso, cada série tem alternativas: o **FRED** (Reserva Federal de St. Louis) para o S&P 500 e o Nasdaq 100, e a **CBOE** (fonte oficial) para o VIX e o VIX3M. O FRED só tem fechos e pode ter um dia de atraso. O rodapé da página mostra que fonte foi usada.
+- **Fundamentais bloqueados?** Não há alternativa gratuita aos preços-alvo da Yahoo. Se a Action não os conseguir obter, corre no teu computador (precisa só de Python 3):
+  ```
+  python scripts/fetch_fundamentals.py
+  git add data && git commit -m "Fundamentais" && git push
+  ```
+- Se a Action falhar, recebes um email do GitHub e a página continua com os últimos dados bons.
 
 ## Ficheiros
 

@@ -461,7 +461,8 @@ function renderAll(){
   const u = new Date(DATA.updated);
   $("updated").textContent = `Atualizado: ${u.toLocaleString("pt-PT",{dateStyle:"medium",timeStyle:"short"})}.`;
   if (DATA.demo) $("demo").innerHTML = `<div class="demo"><b>Dados de demonstração.</b> Valores simulados, só para ver o aspeto da página. No GitHub, os dados reais são atualizados todos os dias pela Action.</div>`;
-  $("foot").textContent = `Fonte dos preços: ${DATA.source}. Datas da Fed: federalreserve.gov. CPI: bls.gov. Feriados calculados segundo as regras da NYSE. Informação, não aconselhamento financeiro.`;
+  const srcs = Object.values(DATA.series).map(x=>`${x.name}: ${x.src||DATA.source}`).join(", ");
+  $("foot").textContent = `Fontes dos preços: ${srcs}. Datas da Fed: federalreserve.gov. CPI: bls.gov. Feriados calculados segundo as regras da NYSE. Informação, não aconselhamento financeiro.`;
   renderRisk(); renderIndex(); renderVix(); renderCalendar();
 }
 

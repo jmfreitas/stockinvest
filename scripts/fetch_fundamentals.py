@@ -170,6 +170,7 @@ MODULES = "price,financialData,defaultKeyStatistics,summaryDetail,earningsTrend"
 
 
 def fetch_one(sym):
+    time.sleep(0.4)  # ritmo moderado para não provocar bloqueios (429)
     for attempt in range(3):
         try:
             url = (f"https://query2.finance.yahoo.com/v10/finance/quoteSummary/{urllib.parse.quote(sym)}"
@@ -182,7 +183,7 @@ def fetch_one(sym):
                 continue
             if e.code == 404:
                 return None
-            time.sleep(1.5 * (attempt + 1))
+            time.sleep((8 if e.code == 429 else 1.5) * (attempt + 1))
         except Exception:
             time.sleep(1.5 * (attempt + 1))
     else:
@@ -231,8 +232,14 @@ def main():
     uni = load_universe()
     refresh_crumb()
     syms = sorted(uni)
+    # teste rápido: se a Yahoo estiver a bloquear este servidor, desistir já em vez de gastar 20 minutos
+    probe = [s for s in ("AAPL", "MSFT", "JNJ", "XOM", "JPM") if s in uni] or syms[:5]
+    if not any(fetch_one(s) for s in probe):
+        print("ERRO: a Yahoo está a recusar os pedidos deste servidor (provavelmente erro 429).")
+        print("Alternativa: corre `python scripts/fetch_fundamentals.py` no teu computador e faz commit de data/.")
+        sys.exit(1)
     stocks, done = [], 0
-    with cf.ThreadPoolExecutor(max_workers=4) as ex:
+    with cf.ThreadPoolExecutor(max_workers=2) as ex:
         for sym, d in zip(syms, ex.map(fetch_one, syms)):
             done += 1
             if d and d.get("p"):
